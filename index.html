@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>감시 기록망 — 인터랙션</title>
+<meta name="claude:search" content="The printed surveillance-records poster made interactive: 4,859 people drawn as tick marks on overlapping province circles. Hovering or tapping a tick opens that person's record card and highlights others from the same county; when idle it opens records on its own. Exhibition kiosk piece on a black ground.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a0a0a;--ink:#ececec;--mute:#9d9891;--pk:#ff7bdb}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden}
+body{font:15px/1.5 "Noto Sans KR",sans-serif;user-select:none;-webkit-user-select:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#stage{position:fixed;inset:0;display:grid;place-items:center;touch-action:none;cursor:crosshair;overflow:hidden}
+#wrap{position:relative;transform-origin:0 0;transition:transform .7s cubic-bezier(.2,.7,.2,1)}
+#wrap img,#wrap canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;pointer-events:none;font:11px/1.7 "IBM Plex Mono",monospace;color:var(--mute);background:#0a0a0acc;padding:4px 8px}
+#stat{left:10px;top:10px}#stat em{font-style:normal;color:var(--ink)}
+#card{position:fixed;max-width:270px;background:#e4ff3a;color:#0a0a0a;padding:9px 12px 8px;pointer-events:none;opacity:0;transition:opacity .2s;font-size:12px;line-height:1.55;z-index:3}
+#card.on{opacity:1}
+#card .no{position:absolute;left:0;top:-11px;background:#0a0a0a;color:#e4ff3a;border:1px solid #0a0a0a;padding:0 4px;font:700 12px/1.3 "IBM Plex Mono",monospace}
+#card .nm{font-weight:700;font-size:13px;margin:2px 0 2px}
+#card .ln{white-space:nowrap}
+#tbl{position:absolute;left:calc(1196px*var(--u));top:calc(186.5px*var(--u));width:calc(214px*var(--u));height:calc(282.8px*var(--u));overflow:hidden;pointer-events:none}
+#rows{position:absolute;left:0;top:0;width:100%}
+
+.rw{position:relative;height:calc(9.749px*var(--u));font-size:calc(6.75px*var(--u));line-height:calc(9.749px*var(--u));white-space:nowrap;color:#9d9891;font-family:"Noto Sans KR",sans-serif}
+.rw span{position:absolute;top:0}
+.rw .a{left:calc(2.35px*var(--u));color:#ececec;font-family:"IBM Plex Mono",monospace}
+.rw .b{left:calc(25.6px*var(--u));font-family:"IBM Plex Mono",monospace}
+.rw .n{left:calc(38.35px*var(--u))}
+.rw .o{left:calc(71.35px*var(--u))}
+.rw .c{left:calc(120.84px*var(--u))}
+.rw.hl .n,.rw.hl .a{color:#ff7bdb}
+#fs{position:fixed;top:10px;right:10px;background:#0a0a0acc;border:1px solid #ececec44;color:var(--mute);font:11px "IBM Plex Mono",monospace;padding:8px 12px;min-height:36px;cursor:pointer;z-index:4}
+#fs:focus-visible{outline:2px solid var(--pk)}
+</style>
+<div id="stage"><div id="wrap"><img id="poster" src="poster_base.svg" alt="감시 기록망 1910–1945 포스터. 도별 원 위에 감시대상 4,859명이 눈금으로 그려져 있다."><canvas id="cv"></canvas><div id="tbl"><div id="rows"></div></div></div></div>
+<div class="hud" id="stat">불러오는 중…</div>
+<div id="card"><div class="no"></div><div class="nm"></div><div class="ln l1"></div><div class="ln l2"></div></div>
+<button id="fs" type="button">전체 화면</button>
+
+<script>
+{
+const KOR=['함경북도','함경남도','평안북도','평안남도','황해도','강원도','경기도','충청북도','충청남도','경상북도','전라북도','경상남도','전라남도','국외','본적 미상'];
+const OP=[.95,.62,.35,.35,.35,.45,.35,.22],PK='#ff7bdb',S=1417.32,HUB=[708.66,694.84];
+const CEN={0:[420,451,255],1:[997.5,451,255],5:[420,938.5,255],14:[997.5,938.5,255],6:[708.75,694.75,202.5]};
+[[2,112.5],[3,245],[4,377.5],[7,510],[8,642.5],[9,775],[10,907.5],[11,1040],[12,1172.5],[13,1305]].forEach(([g,x])=>CEN[g]=[x,1216.9,0]);
+const wrap=document.getElementById('wrap'),cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const stat=document.getElementById('stat'),card=document.getElementById('card');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let P=new Map(),T=[],arcs=new Map(),gunCount=new Map(),side=1,zoom={z:1,x:0,y:0},hover=null,seen=new Set(),last=performance.now(),idle=false,scanT=0,t0=performance.now();
+function fit(){side=Math.min(innerWidth,innerHeight);wrap.style.setProperty('--u',(side/S));wrap.style.width=wrap.style.height=side+'px';const d=devicePixelRatio||1;cv.width=cv.height=Math.round(side*d*Math.min(zoom.z,2.5))}
+function applyZoom(){wrap.style.transform=`translate(${zoom.x}px,${zoom.y}px) scale(${zoom.z})`;setTimeout(fit,720)}
+const toW=(px,py)=>{const r=wrap.getBoundingClientRect();return[(px-r.left)/r.width*S,(py-r.top)/r.height*S]};
+const toScr=(wx,wy)=>{const r=wrap.getBoundingClientRect();return[r.left+wx/S*r.width,r.top+wy/S*r.height]};
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function prep(){
+  const rnd=rng(7);
+  for(const t of T){const p=P.get(t[0]),g=p[2],c=CEN[g];
+    const r0=Math.hypot(t[1]-c[0],t[2]-c[1]),r1=Math.hypot(t[3]-c[0],t[4]-c[1]),a=Math.atan2((t[2]+t[4])/2-c[1],(t[1]+t[3])/2-c[0]);
+    const key=g+'|'+t[5]+'|'+Math.round((r0+r1)/2/4);
+    if(!arcs.has(key))arcs.set(key,(2*Math.PI/120)*(.3+rnd()*rnd()*2.2)*(c[2]?1:1.4)*(rnd()<.38?-1:1));
+    Object.assign(t,{g,c,r0,r1,a,w:arcs.get(key),key,pk:p[6]>=5,op:OP[p[3]]*.85,x0:t[1],y0:t[2],x1:t[3],y1:t[4]});
+    const gk=g+'|'+t[5];gunCount.set(gk,(gunCount.get(gk)||0)+1)}
+}
+function step(sec){for(const t of T){const a=t.a+t.w*sec,cs=Math.cos(a),sn=Math.sin(a);t.x0=t.c[0]+t.r0*cs;t.y0=t.c[1]+t.r0*sn;t.x1=t.c[0]+t.r1*cs;t.y1=t.c[1]+t.r1*sn}}
+function draw(){
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);const k=cv.width/S;ctx.setTransform(k,0,0,k,0,0);
+  const buckets=new Map();
+  for(const t of T){if(t.pk)continue;const o=t.op.toFixed(2);(buckets.get(o)||buckets.set(o,[]).get(o)).push(t)}
+  ctx.lineWidth=.83;ctx.lineCap='butt';
+  for(const [o,ts] of buckets){ctx.strokeStyle=`rgba(236,236,236,${o})`;ctx.beginPath();for(const t of ts){ctx.moveTo(t.x0,t.y0);ctx.lineTo(t.x1,t.y1)}ctx.stroke()}
+  ctx.strokeStyle='#fff';ctx.lineWidth=1.65;ctx.beginPath();for(const t of T)if(t.pk){ctx.moveTo(t.x0,t.y0);ctx.lineTo(t.x1,t.y1)}ctx.stroke();
+  ctx.font='6px "IBM Plex Mono",monospace';ctx.textBaseline='alphabetic';
+  for(const t of T)if(t.pk){ctx.fillStyle='#0a0a0a';ctx.beginPath();ctx.arc(t.x1,t.y1,3.75,0,7);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.stroke();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(t.x1,t.y1,1.2,0,7);ctx.fill();ctx.fillText(String(t[0]).padStart(4,'0'),t.x1+5,t.y1-4)}
+  const h=hover;if(!h)return;
+  ctx.strokeStyle='rgba(255,123,219,.8)';ctx.lineWidth=1;ctx.beginPath();for(const t of T)if(t.g===h.g&&t[5]===h[5]){ctx.moveTo(t.x0,t.y0);ctx.lineTo(t.x1,t.y1)}ctx.stroke();
+  ctx.setLineDash([3,3]);ctx.strokeStyle='rgba(255,123,219,.9)';ctx.lineWidth=.9;ctx.beginPath();ctx.moveTo(...HUB);ctx.lineTo(h.x1,h.y1);ctx.stroke();ctx.setLineDash([]);
+  ctx.strokeStyle=PK;ctx.lineWidth=2.4;ctx.beginPath();ctx.moveTo(h.x0,h.y0);ctx.lineTo(h.x1,h.y1);ctx.stroke();ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(h.x1,h.y1,5,0,7);ctx.stroke();
+}
+function place(){if(!hover)return;const [sx,sy]=toScr(hover.x1,hover.y1);const w=card.offsetWidth||220,hh=card.offsetHeight||70;let x=sx+14,y=sy+14;
+  if(x+w>innerWidth-10)x=sx-w-14;if(y+hh>innerHeight-10)y=sy-hh-14;card.style.left=x+'px';card.style.top=y+'px'}
+function showCard(t){
+  const p=P.get(t[0]);seen.add(p[0]);const cr=(p[5]||'미상').split(','),crime=cr[0]+(cr.length>1?' 외 '+(cr.length-1):'');
+  const n=gunCount.get(p[2]+'|'+t[5]),same=(t[5]==='?'||p[2]>=13)?KOR[p[2]]+' '+n+'명':'같은 '+t[5]+' 출신 '+n+'명';
+  card.querySelector('.no').textContent=String(p[0]).padStart(4,'0');card.querySelector('.nm').textContent=p[1];
+  card.querySelector('.l1').textContent=(p[4]||'본적 미상')+' | '+crime;card.querySelector('.l2').textContent=p[6]+'장 (기록) | '+same;
+  card.classList.add('on');place();upd()}
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rowsEl=document.getElementById('rows');
+const CR={"0389": "치안유지법 외 3", "0394": "폭발물취체 외 6", "0474": "출판법·보안법 외", "1245": "치안유지법·출판법", "1398": "치안유지법 외 5", "1706": "불경·보안법", "2616": "치안유지법·출판법·보안법", "4272": "보안법·육군형법"};
+function abbr(c){const a=(c||'미상').split(',');return a[0]+(a.length>1?' 외 '+(a.length-1):'')}
+function buildRows(){
+  const pk=[...P.values()].filter(p=>p[6]>=5).sort((a,b)=>a[0]-b[0]);
+  const html=pk.map(p=>`<div class="rw" data-s="${p[0]}"><span class="a">${String(p[0]).padStart(4,'0')}</span><span class="b">${p[6]}</span><span class="n">${esc(p[1])}</span><span class="o">${esc((p[4]||'').split(' ').slice(0,2).join(' ').replace(/^(함경|평안|충청|경상|전라)(북|남)도/,(m,a,b)=>a[0]+b).replace(/^(황해|강원|경기)도/,'$1'))}</span><span class="c">${esc(CR[String(p[0]).padStart(4,'0')]||abbr(p[5]))}</span></div>`).join('');
+  rowsEl.innerHTML=html+html;
+  if(reduce)return;
+  const tick=()=>{const n=Math.random()<.25?1+Math.floor(Math.random()*3):1,h=rowsEl.firstElementChild.offsetHeight*n,d=140+Math.random()*120;
+    rowsEl.style.transition=`transform ${d}ms cubic-bezier(.2,.9,.3,1)`;rowsEl.style.transform=`translateY(${-h}px)`;
+    setTimeout(()=>{rowsEl.style.transition='none';for(let i=0;i<n;i++)rowsEl.appendChild(rowsEl.firstElementChild);rowsEl.style.transform='translateY(0)';
+      setTimeout(tick,Math.random()<.15?700+Math.random()*900:120+Math.random()*380)},d+20)};
+  tick();
+}
+function upd(){stat.innerHTML=`이 화면에서 열람된 기록 <em>${seen.size.toLocaleString()}</em> / 4,859`+(idle?' · <em style="color:#ff7bdb">자동 열람 중</em>':'')}
+function pick(px,py){const [wx,wy]=toW(px,py),th=9/zoom.z+2.5;let best=null,bd=th*th;
+  for(const t of T){const mx=(t.x0+t.x1)/2,my=(t.y0+t.y1)/2,d=(mx-wx)**2+(my-wy)**2;if(d<bd){bd=d;best=t}}return best}
+function set(t){if(t===hover)return;hover=t;document.querySelectorAll('.rw.hl').forEach(e=>e.classList.remove('hl'));if(t&&t.pk)document.querySelectorAll(`.rw[data-s="${t[0]}"]`).forEach(e=>e.classList.add('hl'));t?showCard(t):card.classList.remove('on')}
+function wake(){last=performance.now();if(idle){idle=false;set(null);upd()}}
+const stage=document.getElementById('stage');
+stage.addEventListener('pointermove',e=>{wake();set(pick(e.clientX,e.clientY))});
+stage.addEventListener('pointerleave',()=>set(null));
+stage.addEventListener('click',e=>{wake();if(pick(e.clientX,e.clientY))return;const [wx,wy]=toW(e.clientX,e.clientY);
+  const c=Object.values(CEN).find(c=>c[2]&&(c[0]-wx)**2+(c[1]-wy)**2<c[2]*c[2]);
+  if(c&&zoom.z===1){const z=Math.min(2.6,side*.48/(c[2]/S*side));zoom={z,x:side/2-c[0]/S*side*z,y:side/2-c[1]/S*side*z}}else zoom={z:1,x:0,y:0};set(null);applyZoom()});
+addEventListener('keydown',e=>{wake();if(e.key==='Escape'){zoom={z:1,x:0,y:0};applyZoom()}if(e.key==='f'||e.key==='F')fsToggle()});
+function fsToggle(){try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})}catch(_){}}
+document.getElementById('fs').addEventListener('click',fsToggle);
+addEventListener('resize',fit);
+function loop(now){
+  if(!idle&&now-last>15000){idle=true;scanT=0;upd()}
+  if(idle&&now-scanT>2800){scanT=now;const pk=T.filter(t=>t.pk),pool=Math.random()<.35?pk:T;hover=null;set(pool[Math.floor(Math.random()*pool.length)])}
+  if(!reduce)step((now-t0)/1000);draw();place();requestAnimationFrame(loop)}
+const J=id=>{const e=document.getElementById(id);return e?Promise.resolve(JSON.parse(e.textContent)):fetch(id+'.json').then(r=>r.json())};
+Promise.all([J('people'),J('ticks')]).then(([ps,ts])=>{ps.forEach(p=>P.set(p[0],p));T=ts;prep();buildRows();fit();upd();requestAnimationFrame(loop)}).catch(()=>{stat.textContent='데이터를 불러오지 못했습니다'});
+}
+</script>
+</body>
+</html>
